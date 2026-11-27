@@ -6,14 +6,12 @@ import cv2
 from PIL import Image
 import io
 
-# Page configuration
 st.set_page_config(
     page_title="AI Image Colorization",
     page_icon="🎨",
     layout="wide"
 )
 
-# Application heading
 st.title("🎨 AI-Based Image Colorization")
 st.write(
     "Convert grayscale images into colour images "
@@ -23,12 +21,30 @@ st.write(
 st.markdown("---")
 
 
-# Load trained model
 @st.cache_resource
 def load_model():
     return tf.keras.models.load_model(
-        "colorization_model.keras"
+        "colorization_model.keras",
+        compile=False
     )
+
+
+def enhance_colors(image, strength=1.5):
+    lab = cv2.cvtColor(
+        image, cv2.COLOR_RGB2LAB
+    ).astype(np.float32)
+
+    lab[:, :, 1] = 128 + (
+        lab[:, :, 1] - 128
+    ) * strength
+
+    lab[:, :, 2] = 128 + (
+        lab[:, :, 2] - 128
+    ) * strength
+
+    lab = np.clip(lab, 0, 255).astype(np.uint8)
+
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
 
 
 try:
@@ -38,7 +54,6 @@ except Exception as e:
     st.stop()
 
 
-# Upload image
 uploaded_file = st.file_uploader(
     "Upload a Grayscale Image",
     type=["jpg", "jpeg", "png"]
@@ -47,83 +62,67 @@ uploaded_file = st.file_uploader(
 
 if uploaded_file is not None:
 
-    # Read uploaded image
     image = Image.open(uploaded_file).convert("RGB")
     original = np.array(image)
 
     height, width = original.shape[:2]
 
+    gray = cv2.cvtColor(
+        original, cv2.COLOR_RGB2GRAY
+    )
+
     st.success("Image uploaded successfully!")
 
-    # Convert RGB to grayscale
-    gray = cv2.cvtColor(
-        original,
-        cv2.COLOR_RGB2GRAY
-    )
-
-    # Resize for model input
-    gray_resized = cv2.resize(
-        gray,
-        (400, 400),
-        interpolation=cv2.INTER_AREA
-    )
-
-    # Normalize input
-    input_image = gray_resized.astype(
-        np.float32
-    ) / 255.0
-
-    input_image = np.expand_dims(
-        input_image,
-        axis=(0, -1)
-    )
-
-    # Colorization button
     if st.button("✨ Colorize Image"):
 
         with st.spinner("Colorizing your image..."):
 
-            # Predict colour channels
+            resized = cv2.resize(
+                gray, (400, 400),
+                interpolation=cv2.INTER_AREA
+            )
+
+            model_input = (
+                resized.astype(np.float32) / 255.0
+            )
+
+            model_input = model_input[
+                np.newaxis, :, :, np.newaxis
+            ]
+
             predicted_ab = model.predict(
-                input_image,
-                verbose=0
+                model_input, verbose=0
             )[0]
 
-            # Resize predicted channels to original dimensions
             predicted_ab = cv2.resize(
                 predicted_ab,
                 (width, height),
                 interpolation=cv2.INTER_CUBIC
             )
 
-            # Convert normalized AB values
             predicted_ab = (
-                predicted_ab * 128.0
-            ) + 128.0
-
-            # Create LAB image
-            lab_image = np.zeros(
-                (height, width, 3),
-                dtype=np.uint8
+                predicted_ab * 128.0 + 128.0
             )
 
-            # Preserve original grayscale brightness
-            lab_image[:, :, 0] = gray
+            lab = cv2.cvtColor(
+                cv2.cvtColor(
+                    gray, cv2.COLOR_GRAY2RGB
+                ),
+                cv2.COLOR_RGB2LAB
+            )
 
-            # Add predicted colour channels
-            lab_image[:, :, 1:] = np.clip(
-                predicted_ab,
-                0,
-                255
+            lab[:, :, 1:] = np.clip(
+                predicted_ab, 0, 255
             ).astype(np.uint8)
 
-            # Convert LAB to RGB
             colorized = cv2.cvtColor(
-                lab_image,
-                cv2.COLOR_LAB2RGB
+                lab, cv2.COLOR_LAB2RGB
             )
 
-            # Display results
+            final_result = enhance_colors(
+                colorized, strength=1.5
+            )
+
             st.markdown("### Colorization Results")
 
             col1, col2 = st.columns(2)
@@ -138,12 +137,11 @@ if uploaded_file is not None:
             with col2:
                 st.subheader("Colorized Image")
                 st.image(
-                    colorized,
+                    final_result,
                     use_container_width=True
                 )
 
-            # Download colorized image
-            result_image = Image.fromarray(colorized)
+            result_image = Image.fromarray(final_result)
 
             buffer = io.BytesIO()
             result_image.save(buffer, format="PNG")
@@ -156,8 +154,8 @@ if uploaded_file is not None:
             )
 
 
-# Footer
 st.markdown("---")
+
 st.caption(
     "AI-Based Image Colorization Using Deep Learning | U-Net Model"
 )
